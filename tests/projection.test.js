@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { applyTaskCardState, emptyTaskCardState, taskCardProjection } from '../src/projection.js'
+
+const layeredText = (task) => `<context-checkpoint version="1">
+<context-summary>摘要</context-summary>
+<context-notes>（暂无）</context-notes>
+<context-task>${task}</context-task>
+</context-checkpoint>`
+
+function userEvent(seq, sourceKind, text, extra = {}) {
+  return {
+    type: 'user/message',
+    seq,
+    time: seq,
+    data: {
+      role: 'user',
+      source: { kind: sourceKind },
+      content: [{ type: 'text', text }],
+    },
+    ...extra,
+  }
+}
+
+test('tracks the current visible task checkpoint and clears it when shadowed', () => {
+  let state = emptyTaskCardState()
+  state = applyTaskCardState(state, userEvent(1, 'compact-checkpoint', layeredText('任务 A')))
+  assert.equal(state.task, '任务 A')
+  assert.equal(state.checkpointSeq, 1)
+
+  state = applyTaskCardState(state, userEvent(2, 'compact-checkpoint', layeredText('任务 B'), {
+    sourceEventSeqs: [1],
+  }))
+  assert.equal(state.task, '任务 B')
+  assert.equal(state.checkpointSeq, 2)
+
+  state = applyTaskCardState(state, userEvent(3, 'compact-checkpoint', '<compacted-summary>stock</compacted-summary>', {
+    sourceEventSeqs: [2],
+  }))
+  assert.equal(state.task, null)
+  assert.equal(state.checkpointSeq, null)
+
+  state = applyTaskCardState(state, userEvent(4, 'compact-checkpoint', layeredText('（暂无）')))
+  assert.equal(state.task, null)
+  assert.equal(state.checkpointSeq, null)
+})
+
+test('tracks the current turn card and real-user presence, resetting on turn boundaries', () => {
+  let state = emptyTaskCardState()
+  state = applyTaskCardState(state, { type: 'turn/start', seq: 1, time: 1 })
+  assert.equal(state.hasRealUser, false)
+
+  state = applyTaskCardState(state, userEvent(2, 'user', 'real request'))
+  assert.equal(state.hasRealUser, true)
+  state = applyTaskCardState(state, userEvent(3, 'runtime-context', 'runtime'))
+  state = applyTaskCardState(state, userEvent(4, 'task-card', 'card'))
+  assert.equal(state.cardSeq, 4)
+  assert.equal(applyTaskCardState(state, userEvent(4, 'task-card', 'card')).cardSeq, 4)
+
+  state = applyTaskCardState(state, userEvent(5, 'compact-checkpoint', layeredText('task'), {
+    sourceEventSeqs: [4],
+  }))
+  assert.equal(state.cardSeq, null)
+
+  state = applyTaskCardState(state, userEvent(6, 'task-card', 'new card'))
+  assert.equal(state.cardSeq, 6)
+  state = applyTaskCardState(state, { type: 'turn/end', seq: 7, time: 7 })
+  assert.equal(state.cardSeq, null)
+  assert.equal(state.hasRealUser, false)
+})
+
+test('unrelated events and repeated checkpoints keep the same state reference', () => {
+  const initial = emptyTaskCardState()
+  assert.equal(applyTaskCardState(initial, { type: 'assistant/message', seq: 1, time: 1 }), initial)
+  const state = applyTaskCardState(initial, userEvent(2, 'compact-checkpoint', layeredText('任务')))
+  assert.equal(applyTaskCardState(state, userEvent(3, 'assistant/message', 'answer')), state)
+  assert.equal(applyTaskCardState(state, { type: 'turn/start', seq: 4, time: 4 }), state)
+  assert.equal(taskCardProjection.key, 'taskCard')
+})

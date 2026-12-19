@@ -1,0 +1,5 @@
+export { apply, Config, inject, name } from './src/plugin.js'
+export { latestRealUser, latestRealUserTextInTurn, renderTaskCard } from './src/card.js'
+export { parseCheckpointTask } from './src/checkpoint.js'
+export { resolveConfig } from './src/config.js'
+export { applyTaskCardState, emptyTaskCardState, taskCardProjection } from './src/projection.js'

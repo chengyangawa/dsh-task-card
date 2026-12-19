@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Task card",
+    "description": "Adds a concise per-turn task card from the latest layered checkpoint, active goal, or latest user message, without an extra model call."
+  }
+}

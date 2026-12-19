@@ -1,0 +1,80 @@
+import { z as zod } from 'zod'
+import {
+  COMPACT_CHECKPOINT_SOURCE_KIND,
+  TASK_CARD_SOURCE_KIND,
+  parseCheckpointTask,
+  textOfMessage,
+} from './checkpoint.js'
+
+/**
+ * State derived only from committed events:
+ * - task: current visible layered-checkpoint task section
+ * - checkpointSeq: that checkpoint's seq, for shadow detection
+ * - cardSeq: current open turn's visible task-card message
+ * - hasRealUser: whether the current open turn has a real user message
+ */
+export const taskCardStateSchema = zod.object({
+  task: zod.string().nullable(),
+  checkpointSeq: zod.number().nullable(),
+  cardSeq: zod.number().nullable(),
+  hasRealUser: zod.boolean(),
+})
+
+export function emptyTaskCardState() {
+  return {
+    task: null,
+    checkpointSeq: null,
+    cardSeq: null,
+    hasRealUser: false,
+  }
+}
+
+export function applyTaskCardState(state, event) {
+  let next = state
+  const shadowed = event.sourceEventSeqs
+
+  if (Array.isArray(shadowed) && shadowed.length > 0) {
+    if (state.cardSeq !== null && shadowed.includes(state.cardSeq)) {
+      next = { ...next, cardSeq: null }
+    }
+    if (state.checkpointSeq !== null && shadowed.includes(state.checkpointSeq)) {
+      next = { ...next, checkpointSeq: null, task: null }
+    }
+  }
+
+  if (event.type === 'turn/start' || event.type === 'turn/end') {
+    if (next.cardSeq === null && !next.hasRealUser) return next
+    return { ...next, cardSeq: null, hasRealUser: false }
+  }
+
+  if (event.type !== 'user/message') return next
+  const source = event.data?.source
+
+  if (source?.kind === 'user') {
+    return next.hasRealUser ? next : { ...next, hasRealUser: true }
+  }
+
+  if (source?.kind === TASK_CARD_SOURCE_KIND) {
+    if (next.cardSeq === event.seq) return next
+    return { ...next, cardSeq: event.seq }
+  }
+
+  if (source?.kind === COMPACT_CHECKPOINT_SOURCE_KIND) {
+    const parsed = parseCheckpointTask(textOfMessage(event.data))
+    if (parsed === null) return next
+    const task = parsed.task
+    const checkpointSeq = task === null ? null : event.seq
+    if (next.task === task && next.checkpointSeq === checkpointSeq) return next
+    return { ...next, task, checkpointSeq }
+  }
+
+  return next
+}
+
+export const taskCardProjection = {
+  key: 'taskCard',
+  stateVersion: 1,
+  stateSchema: taskCardStateSchema,
+  init: emptyTaskCardState,
+  apply: applyTaskCardState,
+}

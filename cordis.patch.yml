@@ -1,0 +1,5 @@
+# Host-level bundle: active in every profile session. The plugin needs the
+# session projection service, and no agent preset override is required.
+- insert:
+    - id: task-card
+      name: dsh-task-card
