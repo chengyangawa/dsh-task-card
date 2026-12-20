@@ -8,14 +8,14 @@ const layeredText = (task) => `<context-checkpoint version="1">
 <context-task>${task}</context-task>
 </context-checkpoint>`
 
-function userEvent(seq, sourceKind, text, extra = {}) {
+function userEvent(seq, sourceKind, text, extra = {}, sourceExtra = {}) {
   return {
     type: 'user/message',
     seq,
     time: seq,
     data: {
       role: 'user',
-      source: { kind: sourceKind },
+      source: { kind: sourceKind, ...sourceExtra },
       content: [{ type: 'text', text }],
     },
     ...extra,
@@ -55,6 +55,7 @@ test('tracks the current turn card and real-user presence, resetting on turn bou
   state = applyTaskCardState(state, userEvent(3, 'runtime-context', 'runtime'))
   state = applyTaskCardState(state, userEvent(4, 'task-card', 'card'))
   assert.equal(state.cardSeq, 4)
+  assert.equal(state.cardStep, null)
   assert.equal(applyTaskCardState(state, userEvent(4, 'task-card', 'card')).cardSeq, 4)
 
   state = applyTaskCardState(state, userEvent(5, 'compact-checkpoint', layeredText('task'), {
@@ -76,4 +77,26 @@ test('unrelated events and repeated checkpoints keep the same state reference', 
   assert.equal(applyTaskCardState(state, userEvent(3, 'assistant/message', 'answer')), state)
   assert.equal(applyTaskCardState(state, { type: 'turn/start', seq: 4, time: 4 }), state)
   assert.equal(taskCardProjection.key, 'taskCard')
+  assert.equal(taskCardProjection.stateVersion, 2)
+})
+
+test('tracks the step rendered by the latest task card and clears it with the card', () => {
+  let state = applyTaskCardState(emptyTaskCardState(), { type: 'turn/start', seq: 1, time: 1 })
+  state = applyTaskCardState(state, userEvent(2, 'user', 'real request'))
+  state = applyTaskCardState(state, userEvent(3, 'task-card', 'card A', {}, { stepKey: 'step A' }))
+  assert.equal(state.cardSeq, 3)
+  assert.equal(state.cardStep, 'step A')
+  assert.equal(applyTaskCardState(state, userEvent(3, 'task-card', 'card A', {}, { stepKey: 'step A' })).cardStep, 'step A')
+
+  state = applyTaskCardState(state, userEvent(4, 'compact-checkpoint', layeredText('task'), {
+    sourceEventSeqs: [3],
+  }))
+  assert.equal(state.cardSeq, null)
+  assert.equal(state.cardStep, null)
+
+  state = applyTaskCardState(state, userEvent(5, 'task-card', 'card B', {}, { stepKey: 'step B' }))
+  assert.equal(state.cardStep, 'step B')
+  state = applyTaskCardState(state, { type: 'turn/end', seq: 6, time: 6 })
+  assert.equal(state.cardSeq, null)
+  assert.equal(state.cardStep, null)
 })

@@ -36,25 +36,42 @@ test('task state takes priority over goal and user-message fallbacks', () => {
     userText: '用户原话',
     policy: resolveConfig(),
   })
-  assert.match(card, /^【本轮任务卡｜自动生成，不是用户发言】/)
-  assert.match(card, /当前任务状态（来自最近一次分层检查点）：\n任务状态内容/)
-  assert.doesNotMatch(card, /当前目标：/)
-  assert.doesNotMatch(card, /本轮用户原话：/)
-  assert.match(card, /本轮以用户最新原话为准/)
-  assert.match(card, /不要重做/)
+  assert.match(card, /^【任务卡｜自动生成，非用户发言】/)
+  assert.match(card, /任务：\n任务状态内容/)
+  assert.doesNotMatch(card, /目标：/)
+  assert.doesNotMatch(card, /用户原话：/)
+  assert.match(card, /以本轮用户最新原话为准/)
+  assert.match(card, /已完成项不重做/)
+})
+
+test('the current todo step takes priority over the checkpoint task', () => {
+  const card = renderTaskCard({
+    step: { key: '实现步骤卡', text: '实现步骤卡' },
+    task: '任务状态内容',
+    goal: '目标内容',
+    userText: '用户原话',
+    policy: resolveConfig(),
+  })
+  assert.match(card, /步骤：\n实现步骤卡/)
+  assert.doesNotMatch(card, /任务：/)
+  assert.doesNotMatch(card, /目标：/)
+  assert.doesNotMatch(card, /用户原话：/)
 })
 
 test('falls back to the active goal, then the latest user message, then a generic card', () => {
   const policy = resolveConfig()
   const goalCard = renderTaskCard({ task: null, goal: '完成迁移', userText: '继续', policy })
-  assert.match(goalCard, /当前目标：\n完成迁移/)
-  assert.doesNotMatch(goalCard, /本轮用户原话：/)
+  assert.match(goalCard, /目标：\n完成迁移/)
+  assert.doesNotMatch(goalCard, /用户原话：/)
 
   const userCard = renderTaskCard({ task: null, goal: null, userText: '修好登录接口', policy })
-  assert.match(userCard, /本轮用户原话：\n修好登录接口/)
+  assert.match(userCard, /用户原话：\n修好登录接口/)
 
   const emptyCard = renderTaskCard({ task: null, goal: null, userText: '', policy })
-  assert.match(emptyCard, /本轮要求见本轮用户原话。/)
+  assert.match(emptyCard, /见本轮用户原话。/)
+
+  const hintedCard = renderTaskCard({ task: null, goal: null, userText: '继续', policy, planningHint: true })
+  assert.match(hintedCard, /多步骤任务先用 todo_write 拆步/)
 })
 
 test('long task and fallback text are truncated with a pointer to the original', () => {
@@ -65,7 +82,7 @@ test('long task and fallback text are truncated with a pointer to the original',
     policy: resolveConfig({ maxTaskChars: 5 }),
   })
   assert.match(card, /一一一一一…/)
-  assert.match(card, /任务状态已截断/)
+  assert.match(card, /已截断，完整内容见最近检查点/)
 
   const fallbackCard = renderTaskCard({
     task: null,
@@ -74,7 +91,17 @@ test('long task and fallback text are truncated with a pointer to the original',
     policy: resolveConfig({ maxFallbackChars: 4 }),
   })
   assert.match(fallbackCard, /二二二二…/)
-  assert.match(fallbackCard, /原话已截断/)
+  assert.match(fallbackCard, /已截断，完整内容见本轮用户消息/)
+
+  const stepCard = renderTaskCard({
+    step: { key: '三'.repeat(9), text: '三'.repeat(9) },
+    task: null,
+    goal: null,
+    userText: null,
+    policy: resolveConfig({ maxStepChars: 4 }),
+  })
+  assert.match(stepCard, /三三三三…/)
+  assert.match(stepCard, /已截断，完整步骤见 todo 列表/)
 })
 
 test('latestRealUser ignores runtime-context messages and picks the newest real user message', () => {
@@ -114,10 +141,12 @@ test('config defaults and validation', () => {
   assert.deepEqual(resolveConfig(), {
     includeSubagents: false,
     useGoalFallback: true,
-    maxTaskChars: 1200,
-    maxFallbackChars: 300,
+    maxStepChars: 160,
+    maxTaskChars: 400,
+    maxFallbackChars: 160,
   })
   assert.throws(() => resolveConfig({ includeSubagents: 'yes' }), /includeSubagents must be a boolean/)
+  assert.throws(() => resolveConfig({ maxStepChars: 0 }), /maxStepChars must be a positive integer/)
   assert.throws(() => resolveConfig({ maxTaskChars: 0 }), /maxTaskChars must be a positive integer/)
   assert.throws(() => resolveConfig({ maxFallbackChars: 1.5 }), /maxFallbackChars must be a positive integer/)
 })

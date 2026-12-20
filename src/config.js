@@ -1,8 +1,9 @@
 const DEFAULTS = Object.freeze({
   includeSubagents: false,
   useGoalFallback: true,
-  maxTaskChars: 1200,
-  maxFallbackChars: 300,
+  maxStepChars: 160,
+  maxTaskChars: 400,
+  maxFallbackChars: 160,
 })
 
 function optionalBoolean(value, fallback, name) {
@@ -25,6 +26,7 @@ export function resolveConfig(config = {}) {
   return {
     includeSubagents: optionalBoolean(config.includeSubagents, DEFAULTS.includeSubagents, 'includeSubagents'),
     useGoalFallback: optionalBoolean(config.useGoalFallback, DEFAULTS.useGoalFallback, 'useGoalFallback'),
+    maxStepChars: optionalPositiveInteger(config.maxStepChars, DEFAULTS.maxStepChars, 'maxStepChars'),
     maxTaskChars: optionalPositiveInteger(config.maxTaskChars, DEFAULTS.maxTaskChars, 'maxTaskChars'),
     maxFallbackChars: optionalPositiveInteger(config.maxFallbackChars, DEFAULTS.maxFallbackChars, 'maxFallbackChars'),
   }

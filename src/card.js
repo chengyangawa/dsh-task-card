@@ -1,6 +1,6 @@
 import { EMPTY_TASK, textOfMessage } from './checkpoint.js'
 
-const HEADER = '【本轮任务卡｜自动生成，不是用户发言】'
+const HEADER = '【任务卡｜自动生成，非用户发言】'
 
 function cleanText(text) {
   return String(text ?? '').replace(/\r\n?/g, '\n').trim()
@@ -45,38 +45,45 @@ export function latestRealUserTextInTurn(session) {
 
 /**
  * Build one deterministic, concise card. Priority:
- * 1. task section of the latest layered checkpoint
- * 2. active goal
- * 3. latest user message
- * 4. generic fallback if the user message has no text
+ * 1. current step from the model's todo list
+ * 2. task section of the latest layered checkpoint
+ * 3. active goal
+ * 4. latest user message
+ * 5. generic fallback if the user message has no text
  */
-export function renderTaskCard({ task, goal, userText, policy }) {
+export function renderTaskCard({ step, task, goal, userText, policy, planningHint = false }) {
   const lines = [HEADER]
+  const stepText = cleanText(typeof step === 'string' ? step : step?.text)
   const taskText = cleanText(task)
   const goalText = cleanText(goal)
   const user = cleanText(userText)
 
-  if (taskText.length > 0 && taskText !== EMPTY_TASK) {
-    const clipped = truncateText(taskText, policy.maxTaskChars)
-    lines.push('当前任务状态（来自最近一次分层检查点）：')
+  if (stepText.length > 0) {
+    const clipped = truncateText(stepText, policy.maxStepChars)
+    lines.push('步骤：')
     lines.push(clipped.text)
-    if (clipped.truncated) lines.push('（任务状态已截断；完整内容见最近一次分层检查点。）')
+    if (clipped.truncated) lines.push('（已截断，完整步骤见 todo 列表）')
+  } else if (taskText.length > 0 && taskText !== EMPTY_TASK) {
+    const clipped = truncateText(taskText, policy.maxTaskChars)
+    lines.push('任务：')
+    lines.push(clipped.text)
+    if (clipped.truncated) lines.push('（已截断，完整内容见最近检查点）')
   } else if (goalText.length > 0) {
     const clipped = truncateText(goalText, policy.maxFallbackChars)
-    lines.push('当前目标：')
+    lines.push('目标：')
     lines.push(clipped.text)
-    if (clipped.truncated) lines.push('（当前目标已截断；完整目标见会话目标。）')
+    if (clipped.truncated) lines.push('（已截断，完整目标见会话目标）')
   } else if (user.length > 0) {
     const clipped = truncateText(user, policy.maxFallbackChars)
-    lines.push('本轮用户原话：')
+    lines.push('用户原话：')
     lines.push(clipped.text)
-    if (clipped.truncated) lines.push('（原话已截断；完整内容见本轮用户消息。）')
+    if (clipped.truncated) lines.push('（已截断，完整内容见本轮用户消息）')
   } else {
-    lines.push('本轮要求见本轮用户原话。')
+    lines.push('见本轮用户原话。')
   }
 
+  if (planningHint) lines.push('多步骤任务先用 todo_write 拆步。')
   lines.push('')
-  lines.push('说明：本卡自动生成，不是新的用户发言。本轮以用户最新原话为准；若本卡与原话冲突，以原话为准。')
-  lines.push('本轮只处理当前任务需要的范围；完成即停，不要重做已标明完成的事项，也不要重新打开已经确定的事项；若用户最新原话明确改变它，则以原话为准。')
+  lines.push('以本轮用户最新原话为准；本卡不是新请求，仅处理本轮范围，已完成项不重做。')
   return lines.join('\n')
 }

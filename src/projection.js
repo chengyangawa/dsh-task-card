@@ -10,13 +10,15 @@ import {
  * State derived only from committed events:
  * - task: current visible layered-checkpoint task section
  * - checkpointSeq: that checkpoint's seq, for shadow detection
- * - cardSeq: current open turn's visible task-card message
+ * - cardSeq: current open turn's latest visible task-card message
+ * - cardStep: the todo step rendered by that latest card, or null
  * - hasRealUser: whether the current open turn has a real user message
  */
 export const taskCardStateSchema = zod.object({
   task: zod.string().nullable(),
   checkpointSeq: zod.number().nullable(),
   cardSeq: zod.number().nullable(),
+  cardStep: zod.string().nullable(),
   hasRealUser: zod.boolean(),
 })
 
@@ -25,6 +27,7 @@ export function emptyTaskCardState() {
     task: null,
     checkpointSeq: null,
     cardSeq: null,
+    cardStep: null,
     hasRealUser: false,
   }
 }
@@ -35,7 +38,7 @@ export function applyTaskCardState(state, event) {
 
   if (Array.isArray(shadowed) && shadowed.length > 0) {
     if (state.cardSeq !== null && shadowed.includes(state.cardSeq)) {
-      next = { ...next, cardSeq: null }
+      next = { ...next, cardSeq: null, cardStep: null }
     }
     if (state.checkpointSeq !== null && shadowed.includes(state.checkpointSeq)) {
       next = { ...next, checkpointSeq: null, task: null }
@@ -43,8 +46,8 @@ export function applyTaskCardState(state, event) {
   }
 
   if (event.type === 'turn/start' || event.type === 'turn/end') {
-    if (next.cardSeq === null && !next.hasRealUser) return next
-    return { ...next, cardSeq: null, hasRealUser: false }
+    if (next.cardSeq === null && next.cardStep === null && !next.hasRealUser) return next
+    return { ...next, cardSeq: null, cardStep: null, hasRealUser: false }
   }
 
   if (event.type !== 'user/message') return next
@@ -55,8 +58,9 @@ export function applyTaskCardState(state, event) {
   }
 
   if (source?.kind === TASK_CARD_SOURCE_KIND) {
-    if (next.cardSeq === event.seq) return next
-    return { ...next, cardSeq: event.seq }
+    const cardStep = typeof source.stepKey === 'string' ? source.stepKey : null
+    if (next.cardSeq === event.seq && next.cardStep === cardStep) return next
+    return { ...next, cardSeq: event.seq, cardStep }
   }
 
   if (source?.kind === COMPACT_CHECKPOINT_SOURCE_KIND) {
@@ -73,7 +77,7 @@ export function applyTaskCardState(state, event) {
 
 export const taskCardProjection = {
   key: 'taskCard',
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema: taskCardStateSchema,
   init: emptyTaskCardState,
   apply: applyTaskCardState,
