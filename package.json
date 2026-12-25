@@ -1,7 +1,7 @@
 {
   "name": "dsh-task-card",
-  "version": "0.1.0",
-  "description": "Adds a concise per-turn task card from the latest layered checkpoint, active goal, or latest user message, without an extra model call",
+  "version": "0.2.0",
+  "description": "Tracks the latest direct user input and subsequent todo steps without an extra model call",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -28,34 +28,36 @@
     },
     "compatibility": {
       "dshReleases": {
-        "0.2.2-rc.5": "compatible"
+        "0.3.0-rc.5": "compatible"
       }
     }
   },
   "engines": {
-    "node": ">=22.16.0",
-    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.3.0-rc.5"
   },
   "scripts": {
     "test": "node --test \"tests/**/*.test.js\"",
     "check": "node --check index.js && node --check src/card.js && node --check src/checkpoint.js && node --check src/config.js && node --check src/plugin.js && node --check src/projection.js"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-agent": ">=0.2.2-rc.5 <0.3.0-0",
-    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.5 <0.3.0-0",
-    "@deepseek-ai/dsh-session": ">=0.2.2-rc.5 <0.3.0-0",
-    "@deepseek-ai/dsh-session-projection": ">=0.2.2-rc.5 <0.3.0-0",
-    "@deepseek-ai/schemastery": "~3.19.0",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-agent": "^0.3.0-rc.5",
+    "@deepseek-ai/dsh-llm": "^0.3.0-rc.5",
+    "@deepseek-ai/dsh-session": "^0.3.0-rc.5",
+    "@deepseek-ai/dsh-session-projection": "^0.3.0-rc.5",
+    "@deepseek-ai/schemastery": "~3.20.1",
     "zod": "^4.6.6"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/dsh-agent": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-session": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-session-projection": "0.2.2-rc.5",
-    "@deepseek-ai/schemastery": "3.19.0",
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-agent": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-agent-loop-testkit": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session-projection": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-tool-todo": "0.3.0-rc.5",
+    "@deepseek-ai/schemastery": "3.20.1",
     "zod": "4.6.6"
   }
 }

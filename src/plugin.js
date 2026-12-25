@@ -1,7 +1,7 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import z from '@deepseek-ai/schemastery'
-import { latestRealUser, latestRealUserTextInTurn, renderTaskCard } from './card.js'
-import { TASK_CARD_SECTION, TASK_CARD_SOURCE_KIND } from './checkpoint.js'
+import { latestRealUser, renderTaskCard } from './card.js'
+import { TASK_CARD_SECTION, TASK_CARD_SOURCE_KIND, textOfMessage } from './checkpoint.js'
 import { resolveConfig } from './config.js'
 import { taskCardProjection } from './projection.js'
 import { selectCurrentStep } from './steps.js'
@@ -42,7 +42,10 @@ function hasTaskCardForStep(messages, stepKey) {
 
 function readTodos(ctx, session) {
   try {
-    const snapshot = ctx.sessionProjections.snapshot?.(session, ['todos'])
+    const snapshot = ctx.sessionProjections.getProjections(session, ['todos'])
+    if (snapshot.meta?.todos?.error || snapshot.meta?.todos?.registered === false) {
+      return { todos: null, available: false }
+    }
     const values = snapshot?.values
     const available = values !== null
       && typeof values === 'object'
@@ -68,13 +71,16 @@ export async function apply(ctx, config = {}) {
     try {
       const state = projection.stateOf(agent.session)
       const currentUser = latestRealUser(decision.messages)
-      if (state.cardSeq === null && currentUser === null && !state.hasRealUser) return decision
+      if (currentUser === null && !state.hasRealUser) return decision
 
       const todoState = readTodos(ctx, agent.session)
-      const currentStep = selectCurrentStep(todoState.todos)
+      const followsPlan = !currentUser && state.planWritten
+      const currentStep = followsPlan ? selectCurrentStep(todoState.todos) : null
+      // No open steps: do not revive a completed request after a compaction.
+      if (followsPlan && !currentStep) return decision
       const stepKey = currentStep?.key ?? null
 
-      if (state.cardSeq !== null) {
+      if (!currentUser && state.cardSeq !== null) {
         if (stepKey === null || state.cardStep === stepKey) return decision
       } else {
         const userIndex = currentUser === null
@@ -86,20 +92,20 @@ export async function apply(ctx, config = {}) {
         if (hasTaskCardForStep(currentTurnMessages, stepKey)) return decision
       }
 
-      const task = currentStep === null ? state.task : null
-      const goal = currentStep === null && task === null && policy.useGoalFallback
-        ? readGoalObjective(ctx, agent)
-        : null
-      const userText = currentStep === null && task === null && goal === null
-        ? (currentUser?.text ?? latestRealUserTextInTurn(agent.session))
-        : null
+      let userText = currentUser?.text
+      if (!currentStep && !currentUser && state.userSeq !== null) {
+        const [event] = await agent.session.readEvents(state.userSeq, state.userSeq + 1)
+        if (signal.aborted || event?.type !== 'user/message' || event.data.source.kind !== 'user') return decision
+        userText = textOfMessage(event.data)
+      }
+      const goal = !currentStep && !currentUser && !userText && policy.useGoalFallback
+        ? readGoalObjective(ctx, agent) : null
       const text = renderTaskCard({
         step: currentStep,
-        task,
         goal,
         userText,
         policy,
-        planningHint: todoState.available && todoState.todos === null,
+        planningHint: Boolean(currentUser && todoState.available && todoState.todos === null),
       })
       const card = createUserMessage({
         content: [{ type: 'text', text }],

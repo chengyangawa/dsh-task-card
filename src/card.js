@@ -1,4 +1,4 @@
-import { EMPTY_TASK, textOfMessage } from './checkpoint.js'
+import { textOfMessage } from './checkpoint.js'
 
 const HEADER = '【任务卡｜自动生成，非用户发言】'
 
@@ -43,18 +43,10 @@ export function latestRealUserTextInTurn(session) {
   return null
 }
 
-/**
- * Build one deterministic, concise card. Priority:
- * 1. current step from the model's todo list
- * 2. task section of the latest layered checkpoint
- * 3. active goal
- * 4. latest user message
- * 5. generic fallback if the user message has no text
- */
-export function renderTaskCard({ step, task, goal, userText, policy, planningHint = false }) {
+/** Only a step written after the latest input can be passed here as current. */
+export function renderTaskCard({ step, goal, userText, policy, planningHint = false }) {
   const lines = [HEADER]
   const stepText = cleanText(typeof step === 'string' ? step : step?.text)
-  const taskText = cleanText(task)
   const goalText = cleanText(goal)
   const user = cleanText(userText)
 
@@ -63,21 +55,16 @@ export function renderTaskCard({ step, task, goal, userText, policy, planningHin
     lines.push('步骤：')
     lines.push(clipped.text)
     if (clipped.truncated) lines.push('（已截断，完整步骤见 todo 列表）')
-  } else if (taskText.length > 0 && taskText !== EMPTY_TASK) {
-    const clipped = truncateText(taskText, policy.maxTaskChars)
-    lines.push('任务：')
-    lines.push(clipped.text)
-    if (clipped.truncated) lines.push('（已截断，完整内容见最近检查点）')
-  } else if (goalText.length > 0) {
-    const clipped = truncateText(goalText, policy.maxFallbackChars)
-    lines.push('目标：')
-    lines.push(clipped.text)
-    if (clipped.truncated) lines.push('（已截断，完整目标见会话目标）')
   } else if (user.length > 0) {
     const clipped = truncateText(user, policy.maxFallbackChars)
     lines.push('用户原话：')
     lines.push(clipped.text)
     if (clipped.truncated) lines.push('（已截断，完整内容见本轮用户消息）')
+  } else if (goalText.length > 0) {
+    const clipped = truncateText(goalText, policy.maxFallbackChars)
+    lines.push('目标：')
+    lines.push(clipped.text)
+    if (clipped.truncated) lines.push('（已截断，完整目标见会话目标）')
   } else {
     lines.push('见本轮用户原话。')
   }

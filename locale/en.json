@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Task card",
-    "description": "Adds a concise per-turn task card from the latest layered checkpoint, active goal, or latest user message, without an extra model call."
+    "description": "Keeps the latest user request and subsequent todo steps in view without an extra model call. A correction retires earlier steps; historical checkpoints never issue new tasks."
   }
 }

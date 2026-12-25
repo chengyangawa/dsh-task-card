@@ -13,7 +13,7 @@ test('the bundle exposes display resources and inserts one root Host row', () =>
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.exports['./icon'], './icon.svg')
   assert.equal(pkg.exports['./locale/*.json'], './locale/*.json')
-  assert.equal(pkg.engines.dsh, '>=0.2.2-rc.5 <0.3.0-0')
+  assert.equal(pkg.engines.dsh, '^0.3.0-rc.5')
 
   const patch = read('cordis.patch.yml')
   assert.match(patch, /^- insert:/m)

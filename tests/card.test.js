@@ -29,7 +29,7 @@ test('parseCheckpointTask reads only the layered context-task section', () => {
   )
 })
 
-test('task state takes priority over goal and user-message fallbacks', () => {
+test('historical task and goal cannot override current user text', () => {
   const card = renderTaskCard({
     task: '任务状态内容',
     goal: '目标内容',
@@ -37,9 +37,9 @@ test('task state takes priority over goal and user-message fallbacks', () => {
     policy: resolveConfig(),
   })
   assert.match(card, /^【任务卡｜自动生成，非用户发言】/)
-  assert.match(card, /任务：\n任务状态内容/)
+  assert.doesNotMatch(card, /任务状态内容/)
   assert.doesNotMatch(card, /目标：/)
-  assert.doesNotMatch(card, /用户原话：/)
+  assert.match(card, /用户原话：\n用户原话/)
   assert.match(card, /以本轮用户最新原话为准/)
   assert.match(card, /已完成项不重做/)
 })
@@ -58,9 +58,9 @@ test('the current todo step takes priority over the checkpoint task', () => {
   assert.doesNotMatch(card, /用户原话：/)
 })
 
-test('falls back to the active goal, then the latest user message, then a generic card', () => {
+test('falls back to an active goal only without a user text', () => {
   const policy = resolveConfig()
-  const goalCard = renderTaskCard({ task: null, goal: '完成迁移', userText: '继续', policy })
+  const goalCard = renderTaskCard({ task: null, goal: '完成迁移', userText: '', policy })
   assert.match(goalCard, /目标：\n完成迁移/)
   assert.doesNotMatch(goalCard, /用户原话：/)
 
@@ -74,15 +74,14 @@ test('falls back to the active goal, then the latest user message, then a generi
   assert.match(hintedCard, /多步骤任务先用 todo_write 拆步/)
 })
 
-test('long task and fallback text are truncated with a pointer to the original', () => {
+test('ignores legacy tasks and bounds fallback and step text', () => {
   const card = renderTaskCard({
     task: '一'.repeat(12),
     goal: null,
     userText: null,
     policy: resolveConfig({ maxTaskChars: 5 }),
   })
-  assert.match(card, /一一一一一…/)
-  assert.match(card, /已截断，完整内容见最近检查点/)
+  assert.doesNotMatch(card, /一|检查点/)
 
   const fallbackCard = renderTaskCard({
     task: null,

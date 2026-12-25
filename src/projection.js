@@ -8,7 +8,7 @@ import {
 
 /**
  * State derived only from committed events:
- * - task: current visible layered-checkpoint task section
+ * - task: historical handoff only; never a current instruction
  * - checkpointSeq: that checkpoint's seq, for shadow detection
  * - cardSeq: current open turn's latest visible task-card message
  * - cardStep: the todo step rendered by that latest card, or null
@@ -20,6 +20,8 @@ export const taskCardStateSchema = zod.object({
   cardSeq: zod.number().nullable(),
   cardStep: zod.string().nullable(),
   hasRealUser: zod.boolean(),
+  userSeq: zod.number().nullable(),
+  planWritten: zod.boolean(),
 })
 
 export function emptyTaskCardState() {
@@ -29,6 +31,8 @@ export function emptyTaskCardState() {
     cardSeq: null,
     cardStep: null,
     hasRealUser: false,
+    userSeq: null,
+    planWritten: false,
   }
 }
 
@@ -47,14 +51,18 @@ export function applyTaskCardState(state, event) {
 
   if (event.type === 'turn/start' || event.type === 'turn/end') {
     if (next.cardSeq === null && next.cardStep === null && !next.hasRealUser) return next
-    return { ...next, cardSeq: null, cardStep: null, hasRealUser: false }
+    return { ...next, cardSeq: null, cardStep: null, hasRealUser: false, userSeq: null, planWritten: false }
   }
 
+  if (event.type === 'todo/write' && next.hasRealUser && !next.planWritten) {
+    return { ...next, planWritten: true }
+  }
   if (event.type !== 'user/message') return next
   const source = event.data?.source
 
   if (source?.kind === 'user') {
-    return next.hasRealUser ? next : { ...next, hasRealUser: true }
+    // A steer supersedes the old step even before the model revises the plan.
+    return { ...next, hasRealUser: true, userSeq: event.seq, planWritten: false, cardSeq: null, cardStep: null }
   }
 
   if (source?.kind === TASK_CARD_SOURCE_KIND) {
@@ -77,7 +85,7 @@ export function applyTaskCardState(state, event) {
 
 export const taskCardProjection = {
   key: 'taskCard',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema: taskCardStateSchema,
   init: emptyTaskCardState,
   apply: applyTaskCardState,

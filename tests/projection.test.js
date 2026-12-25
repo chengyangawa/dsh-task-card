@@ -77,7 +77,19 @@ test('unrelated events and repeated checkpoints keep the same state reference', 
   assert.equal(applyTaskCardState(state, userEvent(3, 'assistant/message', 'answer')), state)
   assert.equal(applyTaskCardState(state, { type: 'turn/start', seq: 4, time: 4 }), state)
   assert.equal(taskCardProjection.key, 'taskCard')
-  assert.equal(taskCardProjection.stateVersion, 2)
+  assert.equal(taskCardProjection.stateVersion, 3)
+})
+
+test('steering invalidates the previous card and plan until a later write', () => {
+  let state = applyTaskCardState(emptyTaskCardState(), userEvent(0, 'user', '发布'))
+  state = applyTaskCardState(state, { type: 'todo/write', seq: 1 })
+  assert.equal(state.planWritten, true)
+  state = applyTaskCardState(state, userEvent(2, 'task-card', '发布'))
+  state = applyTaskCardState(state, userEvent(3, 'user', '不发布'))
+  assert.equal(state.planWritten, false)
+  assert.equal(state.cardSeq, null)
+  assert.equal(state.userSeq, 3)
+  assert.equal(applyTaskCardState(state, { type: 'turn/end' }).userSeq, null)
 })
 
 test('tracks the step rendered by the latest task card and clears it with the card', () => {
