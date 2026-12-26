@@ -1,6 +1,6 @@
 import { textOfMessage } from './checkpoint.js'
 
-const HEADER = '【任务卡｜自动生成，非用户发言】'
+const HEADER = '【任务状态｜自动生成，非用户发言】'
 
 function cleanText(text) {
   return String(text ?? '').replace(/\r\n?/g, '\n').trim()
@@ -43,34 +43,40 @@ export function latestRealUserTextInTurn(session) {
   return null
 }
 
-/** Only a step written after the latest input can be passed here as current. */
-export function renderTaskCard({ step, goal, userText, policy, planningHint = false }) {
+/**
+ * Render only state recovered after a compaction: the active goal (when
+ * allowed) and the open todo progress. Never repeat a user message or an
+ * already-visible todo step.
+ */
+export function renderTaskCard({ plan, goal, policy }) {
   const lines = [HEADER]
-  const stepText = cleanText(typeof step === 'string' ? step : step?.text)
   const goalText = cleanText(goal)
-  const user = cleanText(userText)
+  const stepText = cleanText(plan?.current?.text)
+  const pending = Array.isArray(plan?.pending) ? plan.pending.map(cleanText).filter(Boolean) : []
+  const completed = Number.isInteger(plan?.completed) && plan.completed > 0 ? plan.completed : 0
 
-  if (stepText.length > 0) {
-    const clipped = truncateText(stepText, policy.maxStepChars)
-    lines.push('步骤：')
-    lines.push(clipped.text)
-    if (clipped.truncated) lines.push('（已截断，完整步骤见 todo 列表）')
-  } else if (user.length > 0) {
-    const clipped = truncateText(user, policy.maxFallbackChars)
-    lines.push('用户原话：')
-    lines.push(clipped.text)
-    if (clipped.truncated) lines.push('（已截断，完整内容见本轮用户消息）')
-  } else if (goalText.length > 0) {
+  if (goalText.length > 0) {
     const clipped = truncateText(goalText, policy.maxFallbackChars)
     lines.push('目标：')
     lines.push(clipped.text)
     if (clipped.truncated) lines.push('（已截断，完整目标见会话目标）')
-  } else {
-    lines.push('见本轮用户原话。')
   }
 
-  if (planningHint) lines.push('多步骤任务先用 todo_write 拆步。')
-  lines.push('')
-  lines.push('以本轮用户最新原话为准；本卡不是新请求，仅处理本轮范围，已完成项不重做。')
+  if (stepText.length > 0) {
+    const clipped = truncateText(stepText, policy.maxStepChars)
+    lines.push('进行中：')
+    lines.push(clipped.text)
+    if (clipped.truncated) lines.push('（已截断，完整步骤见 todo 列表）')
+  }
+
+  if (pending.length > 0) {
+    const clipped = truncateText(pending.join('；'), policy.maxFallbackChars)
+    lines.push('待办：')
+    lines.push(clipped.text)
+    if (clipped.truncated) lines.push('（已截断，完整列表见 todo 列表）')
+  }
+
+  if (completed > 0) lines.push(`已完成 ${completed} 项。`)
+  if (stepText.length > 0 || pending.length > 0) lines.push('继续未完成步骤，不要重做已完成项。')
   return lines.join('\n')
 }

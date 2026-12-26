@@ -17,7 +17,7 @@ function makeSession({ origin = 'user', events = [] } = {}) {
   }
 }
 
-function harness({ goalView, todos } = {}) {
+function harness({ goalView, todos, contextPolicy } = {}) {
   let definition
   let handler
   const states = new WeakMap()
@@ -51,6 +51,9 @@ function harness({ goalView, todos } = {}) {
       if (service === 'goals' && goalView !== undefined) {
         return { get: () => goalView }
       }
+      if (service === 'contextPolicy' && contextPolicy !== undefined) {
+        return { effective: () => contextPolicy }
+      }
       return undefined
     },
   }
@@ -75,336 +78,222 @@ async function setUp(options = {}, config) {
 
 const activeGoal = { phase: 'active', objective: '完成登录修复' }
 
-test('appends the task card after the current user input', async () => {
-  const h = await setUp({}, undefined)
-  const session = makeSession()
-  h.states.set(session, {
+function recoveryState(overrides = {}) {
+  return {
     ...emptyTaskCardState(),
-    task: '目标：修复 auth 测试。',
-    checkpointSeq: 11,
+    hasRealUser: true,
+    userSeq: 0,
+    planWritten: true,
+    planSeq: 1,
+    recoverySeq: 2,
+    ...overrides,
+  }
+}
+
+function decision(messages = [message('runtime-context', 'compacted step context')]) {
+  return { kind: 'enter', messages }
+}
+
+async function run(h, session, input = decision()) {
+  return h.handler.listener(
+    { agent: { session }, signal: new AbortController().signal },
+    async () => input,
+  )
+}
+
+test('normal user input is never echoed as a task card, even with an old recovery flag', async () => {
+  const h = await setUp({
+    goalView: activeGoal,
+    todos: [{ content: '旧计划', status: 'in_progress' }],
   })
-  const realUser = message('user', '请继续')
+  const session = makeSession()
+  h.states.set(session, recoveryState())
+  const realUser = message('user', '优化任务卡，不要每轮重复')
   const runtime = message('runtime-context', 'runtime')
-  const decision = {
+  const input = {
     kind: 'enter',
     messages: [realUser, runtime],
     startsRequestSeries: true,
   }
-  const result = await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-
-  assert.equal(result.kind, 'enter')
-  assert.equal(result.startsRequestSeries, true)
-  assert.equal(result.messages.length, 3)
-  assert.equal(result.messages[0], realUser)
-  assert.equal(result.messages[1], runtime)
-  assert.equal(result.messages[2].source.kind, 'task-card')
-  assert.equal(decision.messages.length, 2)
-  assert.equal(result.messages[2].source.form, 'snapshot')
-  assert.equal(result.messages[2].source.sections[0].name, 'task-card')
-  assert.match(result.messages[2].content[0].text, /用户原话：\n请继续/)
-  assert.doesNotMatch(result.messages[2].content[0].text, /修复 auth 测试/)
+  // The projection clears recovery on a later direct user input. This state is
+  // equivalent to the committed event order, so the visible request is enough.
+  h.states.set(session, recoveryState({ recoverySeq: null }))
+  const result = await run(h, session, input)
+  assert.equal(result, input)
+  assert.equal(result.messages.length, 2)
   assert.equal(h.handler.options.prepend, true)
   assert.equal(h.definition.key, 'taskCard')
   assert.equal(name, 'task-card')
   assert.deepEqual(inject, ['sessionProjections'])
-})
 
-test('the initial card hints at todo planning when the todo projection is available', async () => {
-  const h = await setUp({ todos: null })
-  const session = makeSession()
-  h.states.set(session, { ...emptyTaskCardState(), hasRealUser: true })
-  const decision = { kind: 'enter', messages: [message('user', '请帮我完成')] }
-  const result = await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-  assert.equal(result.messages.length, 2)
-  assert.equal(result.messages[1].source.kind, 'task-card')
-  assert.match(result.messages[1].content[0].text, /多步骤任务先用 todo_write 拆步/)
-})
-
-test('does not inject when the current turn already has a card or another card is entering', async () => {
-  const h = await setUp({ goalView: activeGoal })
-  const session = makeSession()
-  const decision = { kind: 'enter', messages: [message('runtime-context', '继续')] }
-
-  h.states.set(session, { ...emptyTaskCardState(), hasRealUser: true, cardSeq: 7 })
-  assert.equal(await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  ), decision)
-
-  h.states.set(session, { ...emptyTaskCardState(), hasRealUser: true })
-  const withCard = {
-    kind: 'enter',
-    messages: [message('user', '继续'), message('task-card', '已有卡片')],
-  }
-  assert.equal(await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => withCard,
-  ), withCard)
-})
-
-test('does not inject into turns without a real user message', async () => {
-  const h = await setUp({ goalView: activeGoal })
-  const session = makeSession()
   h.states.set(session, emptyTaskCardState())
-  const decision = { kind: 'enter', messages: [message('runtime-context', 'only runtime')] }
-  assert.equal(await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  ), decision)
+  const chat = decision([message('user', '这个问题为什么会出现？')])
+  assert.equal(await run(h, session, chat), chat)
 })
 
-test('re-injects at the tail when a mid-turn compaction removed the card', async () => {
-  const h = await setUp()
-  const session = makeSession({ events: [{ type: 'user/message', data: message('user', '只做审查') }] })
-  h.states.set(session, {
-    ...emptyTaskCardState(),
-    userSeq: 0,
-    task: '目标：继续修复。',
-    checkpointSeq: 11,
-    hasRealUser: true,
-    cardSeq: null,
-  })
-  const runtime = message('runtime-context', 'compacted step context')
-  const decision = { kind: 'enter', messages: [runtime] }
-  const result = await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-  assert.equal(result.messages[0], runtime)
-  assert.equal(result.messages[1].source.kind, 'task-card')
-  assert.match(result.messages[1].content[0].text, /只做审查/)
-  assert.doesNotMatch(result.messages[1].content[0].text, /继续修复/)
-})
-
-test('historical tasks never override an active goal', async () => {
-  const h = await setUp({ goalView: activeGoal })
-  const session = makeSession()
-  h.states.set(session, {
-    ...emptyTaskCardState(),
-    task: '来自检查点的任务',
-    checkpointSeq: 12,
-    hasRealUser: true,
-    cardSeq: null,
-  })
-  const decision = { kind: 'enter', messages: [message('runtime-context', 'runtime')] }
-  const result = await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-  assert.doesNotMatch(result.messages[1].content[0].text, /来自检查点的任务/)
-  assert.match(result.messages[1].content[0].text, /完成登录修复/)
-})
-
-test('a current todo step takes priority over the checkpoint task', async () => {
+test('todo progress and step changes are silent while the model is executing', async () => {
   const h = await setUp({
     todos: [
-      { content: '实现步骤卡', status: 'in_progress' },
-      { content: '补测试', status: 'pending' },
-    ],
-  })
-  const session = makeSession()
-  h.states.set(session, {
-    ...emptyTaskCardState(),
-    task: '来自检查点的任务',
-    checkpointSeq: 11,
-    hasRealUser: true,
-    cardSeq: null,
-  })
-  h.states.get(session).planWritten = true
-  const decision = { kind: 'enter', messages: [message('runtime-context', 'runtime')] }
-  const result = await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-  assert.equal(result.messages.length, 2)
-  assert.equal(result.messages[1].source.kind, 'task-card')
-  assert.equal(result.messages[1].source.stepKey, '实现步骤卡')
-  assert.match(result.messages[1].content[0].text, /步骤：\n实现步骤卡/)
-  assert.doesNotMatch(result.messages[1].content[0].text, /来自检查点的任务/)
-})
-
-test('a step card is not repeated for the same current step', async () => {
-  const h = await setUp({
-    todos: [{ content: '实现步骤卡', status: 'in_progress' }],
-  })
-  const session = makeSession()
-  h.states.set(session, {
-    ...emptyTaskCardState(),
-    cardSeq: 8,
-    cardStep: '实现步骤卡',
-    planWritten: true,
-    hasRealUser: true,
-  })
-  const decision = { kind: 'enter', messages: [message('runtime-context', 'runtime')] }
-  assert.equal(await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  ), decision)
-})
-
-test('a changed current step produces a new step card', async () => {
-  const h = await setUp({
-    todos: [
-      { content: '实现步骤卡', status: 'completed' },
+      { content: '实现任务卡', status: 'completed' },
       { content: '补测试', status: 'in_progress' },
     ],
   })
   const session = makeSession()
-  h.states.set(session, {
-    ...emptyTaskCardState(),
+  h.states.set(session, recoveryState({
     cardSeq: 8,
-    cardStep: '实现步骤卡',
-    planWritten: true,
-    hasRealUser: true,
-  })
-  const decision = { kind: 'enter', messages: [message('runtime-context', 'runtime')] }
-  const result = await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-  assert.equal(result.messages.length, 2)
-  assert.equal(result.messages[1].source.stepKey, '补测试')
-  assert.match(result.messages[1].content[0].text, /步骤：\n补测试/)
+    cardStep: '实现任务卡',
+    recoverySeq: null,
+  }))
+  const input = decision()
+  assert.equal(await run(h, session, input), input)
+
+  h.states.set(session, recoveryState({ cardSeq: null, recoverySeq: null }))
+  assert.equal(await run(h, session, input), input)
 })
 
-test('completed plans do not produce another card', async () => {
+test('after compaction, an open plan restores concise state instead of the user text', async () => {
   const h = await setUp({
-    todos: [{ content: '实现步骤卡', status: 'completed' }],
+    goalView: activeGoal,
+    todos: [
+      { content: '检查现有实现', status: 'completed' },
+      { content: '实现按需恢复', status: 'in_progress' },
+      { content: '补充回归测试', status: 'pending' },
+      { content: '更新说明', status: 'pending' },
+    ],
   })
   const session = makeSession()
-  h.states.set(session, {
-    ...emptyTaskCardState(),
-    cardSeq: null,
-    planWritten: true,
-    hasRealUser: true,
-  })
-  const decision = { kind: 'enter', messages: [message('runtime-context', 'runtime')] }
-  assert.equal(await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  ), decision)
+  h.states.set(session, recoveryState())
+  const input = decision()
+  const result = await run(h, session, input)
+
+  assert.equal(result.kind, 'enter')
+  assert.equal(result.messages.length, 2)
+  assert.equal(input.messages.length, 1)
+  const card = result.messages[1]
+  assert.equal(card.source.kind, 'task-card')
+  assert.equal(card.source.form, 'snapshot')
+  assert.equal(card.source.stepKey, '实现按需恢复')
+  assert.equal(card.source.sections[0].name, 'task-card')
+  assert.match(card.content[0].text, /^【任务状态｜自动生成，非用户发言】/)
+  assert.match(card.content[0].text, /目标：\n完成登录修复/)
+  assert.match(card.content[0].text, /进行中：\n实现按需恢复/)
+  assert.match(card.content[0].text, /待办：\n补充回归测试；更新说明/)
+  assert.match(card.content[0].text, /已完成 1 项。/)
+  assert.doesNotMatch(card.content[0].text, /用户原话|多步骤任务先用 todo_write/)
 })
 
-test('falls back to an active goal when there is no visible task state', async () => {
+test('a checkpoint task handoff or an already visible card suppresses recovery', async () => {
+  const h = await setUp({
+    goalView: activeGoal,
+    todos: [{ content: '实现按需恢复', status: 'in_progress' }],
+  })
+  const session = makeSession()
+  const input = decision()
+
+  h.states.set(session, recoveryState({ task: '检查点已包含任务交接', checkpointSeq: 11 }))
+  assert.equal(await run(h, session, input), input)
+
+  h.states.set(session, recoveryState({ cardSeq: 8 }))
+  assert.equal(await run(h, session, input), input)
+
+  h.states.set(session, recoveryState())
+  const withCard = decision([message('runtime-context', 'runtime'), message('task-card', '已有任务状态')])
+  assert.equal(await run(h, session, withCard), withCard)
+})
+
+test('completed, cleared or unavailable plans end recovery instead of reviving through a goal', async () => {
+  const h = await setUp({
+    goalView: activeGoal,
+    todos: [{ content: '实现按需恢复', status: 'completed' }],
+  })
+  const session = makeSession()
+  const input = decision()
+  h.states.set(session, recoveryState())
+  assert.equal(await run(h, session, input), input)
+
+  h.ctx.sessionProjections.getProjections = () => ({ values: { todos: [] } })
+  assert.equal(await run(h, session, input), input)
+
+  h.ctx.sessionProjections.getProjections = () => ({ values: {}, meta: { todos: { error: true } } })
+  assert.equal(await run(h, session, input), input)
+})
+
+test('goal-only recovery needs a compaction and an allowed active goal', async () => {
   const h = await setUp({ goalView: activeGoal })
   const session = makeSession()
-  h.states.set(session, { ...emptyTaskCardState(), hasRealUser: true, cardSeq: null })
-  const decision = { kind: 'enter', messages: [message('runtime-context', 'runtime')] }
-  const goalResult = await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-  assert.match(goalResult.messages.at(-1).content[0].text, /目标：\n完成登录修复/)
+  const input = decision()
+  h.states.set(session, recoveryState({ planWritten: false, planSeq: null }))
+  const result = await run(h, session, input)
+  assert.match(result.messages.at(-1).content[0].text, /目标：\n完成登录修复/)
+  assert.doesNotMatch(result.messages.at(-1).content[0].text, /进行中：|待办：/)
+
+  h.states.set(session, recoveryState({ planWritten: false, planSeq: null, recoverySeq: null }))
+  assert.equal(await run(h, session, input), input)
+
+  const paused = await setUp({ goalView: { phase: 'paused', objective: '暂停的目标' } })
+  paused.states.set(session, recoveryState({ planWritten: false, planSeq: null }))
+  assert.equal(await run(paused, session, input), input)
+
+  const disabled = await setUp({ goalView: activeGoal }, { useGoalFallback: false })
+  disabled.states.set(session, recoveryState({ planWritten: false, planSeq: null }))
+  assert.equal(await run(disabled, session, input), input)
 })
 
-test('falls back to the latest user message when there is no task state or goal', async () => {
-  const h = await setUp({}, { useGoalFallback: false })
-  const session = makeSession({
-    events: [
-      { type: 'turn/start', data: { turn: 1 } },
-      { type: 'user/message', data: message('user', '修好登录接口') },
-    ],
+test('minimal context mode keeps recovery short and omits the goal', async () => {
+  const h = await setUp({
+    goalView: activeGoal,
+    todos: [{ content: '一'.repeat(130), status: 'in_progress' }],
+    contextPolicy: { taskCard: 'minimal' },
   })
-  h.states.set(session, { ...emptyTaskCardState(), hasRealUser: true, cardSeq: null, userSeq: 1 })
-  const decision = { kind: 'enter', messages: [message('runtime-context', 'runtime')] }
-  const userResult = await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-  assert.match(userResult.messages.at(-1).content[0].text, /用户原话：\n修好登录接口/)
-})
-
-test('a paused goal is ignored', async () => {
-  const h = await setUp({ goalView: { phase: 'paused', objective: '暂停的目标' } })
-  const session = makeSession({
-    events: [
-      { type: 'turn/start', data: { turn: 1 } },
-      { type: 'user/message', data: message('user', '请处理当前问题') },
-    ],
-  })
-  h.states.set(session, { ...emptyTaskCardState(), hasRealUser: true, cardSeq: null, userSeq: 1 })
-  const decision = { kind: 'enter', messages: [message('runtime-context', 'runtime')] }
-  const result = await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-  assert.match(result.messages.at(-1).content[0].text, /请处理当前问题/)
-  assert.doesNotMatch(result.messages.at(-1).content[0].text, /暂停的目标/)
-})
-
-test('steer beats an old plan, goal, card and checkpoint; stopped projections are ignored', async () => {
-  const h = await setUp({ goalView: activeGoal, todos: [{ status: 'in_progress', content: '发布版本' }] })
   const session = makeSession()
-  const state = { ...emptyTaskCardState(), hasRealUser: true, task: '发布版本', planWritten: true, cardSeq: 1 }
-  h.states.set(session, state)
-  const input = { agent: { session }, signal: new AbortController().signal }
-  const decision = { kind: 'enter', messages: [message('user', '只分析风险，不要部署')] }
-  const card = (await h.handler.listener(input, async () => decision)).messages.at(-1)
-  assert.match(card.content[0].text, /只分析风险/)
-  assert.doesNotMatch(card.content[0].text, /发布版本|登录修复/)
-  h.ctx.sessionProjections.getProjections = () => ({ values: { todos: [{ status: 'pending', content: '发布' }] }, meta: { todos: { error: true } } })
-  const later = { kind: 'enter', messages: [] }
-  assert.equal(await h.handler.listener(input, async () => later), later)
+  h.states.set(session, recoveryState())
+  const result = await run(h, session)
+  const text = result.messages.at(-1).content[0].text
+  assert.match(text, new RegExp(`进行中：\\n${'一'.repeat(100)}…`))
+  assert.doesNotMatch(text, /目标：|已完成 \d+ 项。|待办：/)
 })
 
-test('subagents are skipped by default and can be included', async () => {
+test('subagents are skipped by default and can receive recovery cards when included', async () => {
   const session = makeSession({ origin: 'subagent' })
-  const decision = { kind: 'enter', messages: [message('user', '继续')] }
+  const input = decision()
 
   const skipped = await setUp({ goalView: activeGoal })
-  skipped.states.set(session, { ...emptyTaskCardState(), hasRealUser: true, cardSeq: null })
-  assert.equal(await skipped.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  ), decision)
+  skipped.states.set(session, recoveryState({ planWritten: false, planSeq: null }))
+  assert.equal(await run(skipped, session, input), input)
 
   const included = await setUp({ goalView: activeGoal }, { includeSubagents: true })
-  included.states.set(session, { ...emptyTaskCardState(), hasRealUser: true, cardSeq: null })
-  const result = await included.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-  assert.equal(result.messages[0], decision.messages[0])
+  included.states.set(session, recoveryState({ planWritten: false, planSeq: null }))
+  const result = await run(included, session, input)
+  assert.equal(result.messages[0], input.messages[0])
   assert.equal(result.messages[1].source.kind, 'task-card')
 })
 
 test('rejected and aborted steps are left alone', async () => {
   const h = await setUp({ goalView: activeGoal })
   const session = makeSession()
-  h.states.set(session, { ...emptyTaskCardState(), hasRealUser: true })
+  h.states.set(session, recoveryState())
   const reject = { kind: 'reject' }
-  assert.equal(await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => reject,
-  ), reject)
+  assert.equal(await run(h, session, reject), reject)
 
   const controller = new AbortController()
   controller.abort()
-  const decision = { kind: 'enter', messages: [message('user', '继续')] }
-  assert.equal(await h.handler.listener(
+  const input = decision([message('user', '继续')])
+  const result = await h.handler.listener(
     { agent: { session }, signal: controller.signal },
-    async () => decision,
-  ), decision)
+    async () => input,
+  )
+  assert.equal(result, input)
 })
 
 test('a projection read failure is logged and the step continues unchanged', async () => {
   const h = await setUp({ goalView: activeGoal })
   const session = makeSession()
-  h.states.set(session, { ...emptyTaskCardState(), hasRealUser: true })
+  h.states.set(session, recoveryState())
   h.handle.stateOf = () => {
     throw new Error('boom')
   }
-  const decision = { kind: 'enter', messages: [message('user', '继续')] }
-  const result = await h.handler.listener(
-    { agent: { session }, signal: new AbortController().signal },
-    async () => decision,
-  )
-  assert.equal(result, decision)
+  const input = decision()
+  const result = await run(h, session, input)
+  assert.equal(result, input)
   assert.match(h.ctx.logger.warnings.at(-1), /boom/)
 })

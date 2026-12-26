@@ -29,78 +29,80 @@ test('parseCheckpointTask reads only the layered context-task section', () => {
   )
 })
 
-test('historical task and goal cannot override current user text', () => {
+test('renders recovered goal and todo progress, never a user quote or planning hint', () => {
   const card = renderTaskCard({
-    task: '任务状态内容',
-    goal: '目标内容',
-    userText: '用户原话',
+    plan: {
+      current: { key: '实现按需恢复', text: '实现按需恢复' },
+      pending: ['补充回归测试', '更新说明'],
+      completed: 2,
+      total: 5,
+    },
+    goal: '优化任务卡，避免每轮复述',
     policy: resolveConfig(),
   })
-  assert.match(card, /^【任务卡｜自动生成，非用户发言】/)
-  assert.doesNotMatch(card, /任务状态内容/)
-  assert.doesNotMatch(card, /目标：/)
-  assert.match(card, /用户原话：\n用户原话/)
-  assert.match(card, /以本轮用户最新原话为准/)
-  assert.match(card, /已完成项不重做/)
+  assert.match(card, /^【任务状态｜自动生成，非用户发言】/)
+  assert.match(card, /目标：\n优化任务卡，避免每轮复述/)
+  assert.match(card, /进行中：\n实现按需恢复/)
+  assert.match(card, /待办：\n补充回归测试；更新说明/)
+  assert.match(card, /已完成 2 项。/)
+  assert.match(card, /继续未完成步骤，不要重做已完成项。/)
+  assert.doesNotMatch(card, /用户原话|本轮用户|todo_write|多步骤任务先用/)
 })
 
-test('the current todo step takes priority over the checkpoint task', () => {
-  const card = renderTaskCard({
-    step: { key: '实现步骤卡', text: '实现步骤卡' },
-    task: '任务状态内容',
-    goal: '目标内容',
-    userText: '用户原话',
-    policy: resolveConfig(),
-  })
-  assert.match(card, /步骤：\n实现步骤卡/)
-  assert.doesNotMatch(card, /任务：/)
-  assert.doesNotMatch(card, /目标：/)
-  assert.doesNotMatch(card, /用户原话：/)
-})
-
-test('falls back to an active goal only without a user text', () => {
+test('goal-only and plan-only cards omit empty sections', () => {
   const policy = resolveConfig()
-  const goalCard = renderTaskCard({ task: null, goal: '完成迁移', userText: '', policy })
+  const goalCard = renderTaskCard({ plan: null, goal: '完成迁移', policy })
   assert.match(goalCard, /目标：\n完成迁移/)
-  assert.doesNotMatch(goalCard, /用户原话：/)
+  assert.doesNotMatch(goalCard, /进行中：|待办：|已完成 \d+ 项/)
 
-  const userCard = renderTaskCard({ task: null, goal: null, userText: '修好登录接口', policy })
-  assert.match(userCard, /用户原话：\n修好登录接口/)
+  const planCard = renderTaskCard({
+    plan: { current: { text: '检查失败断言' }, pending: [], completed: 0, total: 1 },
+    goal: null,
+    policy,
+  })
+  assert.match(planCard, /进行中：\n检查失败断言/)
+  assert.doesNotMatch(planCard, /目标：|待办：|已完成 \d+ 项/)
 
-  const emptyCard = renderTaskCard({ task: null, goal: null, userText: '', policy })
-  assert.match(emptyCard, /见本轮用户原话。/)
-
-  const hintedCard = renderTaskCard({ task: null, goal: null, userText: '继续', policy, planningHint: true })
-  assert.match(hintedCard, /多步骤任务先用 todo_write 拆步/)
+  const empty = renderTaskCard({ plan: null, goal: null, policy })
+  assert.equal(empty, '【任务状态｜自动生成，非用户发言】')
 })
 
-test('ignores legacy tasks and bounds fallback and step text', () => {
+test('legacy user text, step and task fields are ignored', () => {
   const card = renderTaskCard({
-    task: '一'.repeat(12),
+    task: '历史任务状态',
+    step: { key: '旧步骤', text: '旧步骤' },
+    userText: '用户原话',
     goal: null,
-    userText: null,
-    policy: resolveConfig({ maxTaskChars: 5 }),
+    plan: null,
+    policy: resolveConfig(),
   })
-  assert.doesNotMatch(card, /一|检查点/)
+  assert.doesNotMatch(card, /历史任务状态|旧步骤|用户原话|见本轮用户原话/)
+})
 
-  const fallbackCard = renderTaskCard({
-    task: null,
-    goal: null,
-    userText: '二'.repeat(9),
+test('bounds recovered goal, current step and pending list', () => {
+  const goalCard = renderTaskCard({
+    plan: null,
+    goal: '四'.repeat(9),
     policy: resolveConfig({ maxFallbackChars: 4 }),
   })
-  assert.match(fallbackCard, /二二二二…/)
-  assert.match(fallbackCard, /已截断，完整内容见本轮用户消息/)
+  assert.match(goalCard, /四四四四…/)
+  assert.match(goalCard, /已截断，完整目标见会话目标/)
 
   const stepCard = renderTaskCard({
-    step: { key: '三'.repeat(9), text: '三'.repeat(9) },
-    task: null,
+    plan: { current: { text: '三'.repeat(9) }, pending: [], completed: 0, total: 1 },
     goal: null,
-    userText: null,
     policy: resolveConfig({ maxStepChars: 4 }),
   })
   assert.match(stepCard, /三三三三…/)
   assert.match(stepCard, /已截断，完整步骤见 todo 列表/)
+
+  const pendingCard = renderTaskCard({
+    plan: { current: { text: '当前' }, pending: ['二'.repeat(9)], completed: 0, total: 2 },
+    goal: null,
+    policy: resolveConfig({ maxFallbackChars: 4 }),
+  })
+  assert.match(pendingCard, /待办：\n二二二二…/)
+  assert.match(pendingCard, /已截断，完整列表见 todo 列表/)
 })
 
 test('latestRealUser ignores runtime-context messages and picks the newest real user message', () => {

@@ -1,10 +1,10 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import z from '@deepseek-ai/schemastery'
-import { latestRealUser, renderTaskCard } from './card.js'
-import { TASK_CARD_SECTION, TASK_CARD_SOURCE_KIND, textOfMessage } from './checkpoint.js'
+import { renderTaskCard } from './card.js'
+import { TASK_CARD_SECTION, TASK_CARD_SOURCE_KIND } from './checkpoint.js'
 import { resolveConfig } from './config.js'
 import { taskCardProjection } from './projection.js'
-import { selectCurrentStep } from './steps.js'
+import { summarizeTodos } from './steps.js'
 
 export const name = 'task-card'
 export const inject = ['sessionProjections']
@@ -16,6 +16,11 @@ export const Config = z.object({
   maxTaskChars: z.natural(),
   maxFallbackChars: z.natural(),
 })
+
+// Pre-step messages are request-local and are not guaranteed to become durable
+// session events. Remember a compaction recovery per live Session so it is
+// injected once, not on every subsequent model step.
+const recoveredCheckpoints = new WeakMap()
 
 function readGoalObjective(ctx, agent) {
   try {
@@ -31,13 +36,6 @@ function readGoalObjective(ctx, agent) {
 
 function isSubagent(session) {
   return session?.header?.origin === 'subagent'
-}
-
-function hasTaskCardForStep(messages, stepKey) {
-  return messages.some(message => (
-    message?.source?.kind === TASK_CARD_SOURCE_KIND
-    && (message.source.stepKey ?? null) === stepKey
-  ))
 }
 
 function readTodos(ctx, session) {
@@ -58,7 +56,7 @@ function readTodos(ctx, session) {
 }
 
 export async function apply(ctx, config = {}) {
-  const policy = resolveConfig(config)
+  const basePolicy = resolveConfig(config)
   const projectionReady = ctx.sessionProjections.register(taskCardProjection)
 
   ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
@@ -66,47 +64,43 @@ export async function apply(ctx, config = {}) {
     ctx.fiber.assertActive()
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
-    if (!policy.includeSubagents && isSubagent(agent.session)) return decision
+    if (!basePolicy.includeSubagents && isSubagent(agent.session)) return decision
 
     try {
+      const mode = ctx.get('contextPolicy')?.effective(agent.session)?.taskCard
+      const policy = mode === 'minimal' ? {
+        ...basePolicy,
+        maxStepChars: Math.min(100, basePolicy.maxStepChars),
+        maxFallbackChars: Math.min(100, basePolicy.maxFallbackChars),
+        useGoalFallback: false,
+      } : mode === 'full' ? {
+        ...basePolicy,
+        maxStepChars: config.maxStepChars ?? 240,
+        maxFallbackChars: config.maxFallbackChars ?? 240,
+      } : basePolicy
       const state = projection.stateOf(agent.session)
-      const currentUser = latestRealUser(decision.messages)
-      if (currentUser === null && !state.hasRealUser) return decision
+      // Normal input is already in the model's context. Never echo it. The
+      // projection opens recovery only when compaction shadows the latest
+      // user message, or a previously restored state card is shadowed again.
+      if (!state.hasRealUser || state.recoverySeq === null || state.cardSeq !== null) return decision
+      // Only a compaction that shadowed current task state can create a gap.
+      if (recoveredCheckpoints.get(agent.session) === state.recoverySeq) return decision
+      // A checkpoint with a non-empty <context-task> already carries the handoff.
+      if (state.task !== null) return decision
+      if (decision.messages.some(message => message?.source?.kind === TASK_CARD_SOURCE_KIND)) return decision
 
-      const todoState = readTodos(ctx, agent.session)
-      const followsPlan = !currentUser && state.planWritten
-      const currentStep = followsPlan ? selectCurrentStep(todoState.todos) : null
-      // No open steps: do not revive a completed request after a compaction.
-      if (followsPlan && !currentStep) return decision
-      const stepKey = currentStep?.key ?? null
+      const plan = state.planWritten ? summarizeTodos(readTodos(ctx, agent.session).todos) : null
+      // A completed or cleared plan ends the task; do not revive it through a goal.
+      if (state.planWritten && !plan) return decision
+      const goal = policy.useGoalFallback ? readGoalObjective(ctx, agent) : null
+      if (!plan && !goal) return decision
 
-      if (!currentUser && state.cardSeq !== null) {
-        if (stepKey === null || state.cardStep === stepKey) return decision
-      } else {
-        const userIndex = currentUser === null
-          ? -1
-          : decision.messages.lastIndexOf(currentUser.message)
-        const currentTurnMessages = userIndex === -1
-          ? decision.messages
-          : decision.messages.slice(userIndex + 1)
-        if (hasTaskCardForStep(currentTurnMessages, stepKey)) return decision
-      }
-
-      let userText = currentUser?.text
-      if (!currentStep && !currentUser && state.userSeq !== null) {
-        const [event] = await agent.session.readEvents(state.userSeq, state.userSeq + 1)
-        if (signal.aborted || event?.type !== 'user/message' || event.data.source.kind !== 'user') return decision
-        userText = textOfMessage(event.data)
-      }
-      const goal = !currentStep && !currentUser && !userText && policy.useGoalFallback
-        ? readGoalObjective(ctx, agent) : null
       const text = renderTaskCard({
-        step: currentStep,
+        plan,
         goal,
-        userText,
         policy,
-        planningHint: Boolean(currentUser && todoState.available && todoState.todos === null),
       })
+      const stepKey = plan?.current?.key ?? null
       const card = createUserMessage({
         content: [{ type: 'text', text }],
         source: {
@@ -114,8 +108,10 @@ export async function apply(ctx, config = {}) {
           form: 'snapshot',
           sections: [{ name: TASK_CARD_SECTION, text }],
           stepKey,
+          recovered: true,
         },
       })
+      recoveredCheckpoints.set(agent.session, state.recoverySeq)
       return { ...decision, messages: [...decision.messages, card] }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)

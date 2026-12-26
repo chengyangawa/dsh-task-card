@@ -6,7 +6,7 @@ import { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
 import * as Todo from '@deepseek-ai/dsh-tool-todo'
 import * as Card from '../index.js'
 
-test('real Agent: steer supersedes a running plan, then only a new step is echoed', async t => {
+test('real Agent: steer supersedes the old plan without task-card echoing', async t => {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
@@ -41,8 +41,7 @@ test('real Agent: steer supersedes a running plan, then only a new step is echoe
   agent.followup(input('准备发布版本'))
   await agent.whenIdle()
   assert.equal(cards.length, 3)
-  assert.match(cards[0], /准备发布版本/)
-  assert.match(cards[1], /取消发布，只看风险/)
-  assert.doesNotMatch(cards[1], /发布版本/)
-  assert.match(cards[2], /步骤：\n检查风险/)
+  assert.equal(cards[0], undefined)
+  assert.equal(cards[1], undefined)
+  assert.equal(cards[2], undefined)
 })
